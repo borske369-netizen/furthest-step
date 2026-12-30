@@ -24,7 +24,23 @@ async function rpc(fn, body) {
   const t = await r.text();
   return t ? JSON.parse(t) : null;
 }
-const track = (kind, extra = {}) => rpc('growth_track', { p_kind: kind, p_industry: extra.industry || null, p_plan: extra.plan || null, p_sid: SID }).catch(() => {});
+// where the visit came from: a ?from= tag on the link (resume, linkedin...) wins, otherwise the referring site
+const SRC = (() => {
+  try {
+    const tag = new URLSearchParams(location.search).get('from');
+    if (tag) return tag.toLowerCase().replace(/[^a-z0-9_.-]/g, '').slice(0, 30) || null;
+    if (!document.referrer) return null;
+    const h = new URL(document.referrer).hostname.replace(/^www\./, '');
+    if (h === location.hostname.replace(/^www\./, '')) return null;
+    if (/linkedin|lnkd\.in/.test(h)) return 'linkedin';
+    if (/google\./.test(h)) return 'google';
+    if (/bing\.|duckduckgo|yahoo\./.test(h)) return 'search';
+    if (/facebook|fb\.|instagram/.test(h)) return 'facebook';
+    if (/indeed/.test(h)) return 'indeed';
+    return h.slice(0, 30);
+  } catch { return null; }
+})();
+const track = (kind, extra = {}) => rpc('growth_track', { p_kind: kind, p_industry: extra.industry || null, p_plan: extra.plan || null, p_sid: SID, p_source: kind === 'view' ? SRC : null }).catch(() => {});
 let boardTracked = false;
 const trackBoard = () => { if (!boardTracked) { boardTracked = true; track('demo_view'); } };
 
@@ -312,6 +328,7 @@ async function loadOwner() {
   const s = d.site, l = d.leads, o = d.outreach, r = d.revenue;
   const STG = { new: 'Found', emailed_1: 'Email 1 sent', emailed_2: 'Email 2 sent', text_due: 'Text them now', texted: 'Texted', emailed_final: 'Final email sent', replied: 'Replied', interested: 'Interested', trial: 'On trial', customer: 'Customer', not_interested: 'Not interested', unsubscribed: 'Unsubscribed', bounced: 'Bad email', cold: 'Cold, retry later', skip: 'Skipped' }, stg = v => esc(STG[v] || v);
   let pv = null; try { pv = await rpc('growth_prospects_view', { p_pass: PASS }); } catch { pv = null; }
+  let sv = null; try { sv = await rpc('growth_sources', { p_pass: PASS }); } catch { sv = null; }
   const trs = (rows, cols, empty) => rows.length ? `<table class="otable"><thead><tr>${cols.map(c => `<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${rows.map(x => `<tr>${cols.map(c => `<td>${c[1](x)}</td>`).join('')}</tr>`).join('')}</tbody></table>` : `<p class="empty">${empty}</p>`;
   oBody.innerHTML = `
   <div class="ogrid">
@@ -327,6 +344,10 @@ async function loadOwner() {
   <div class="opanels">
     <div class="opanel"><h3>Visitors and plan clicks, last 14 days</h3><canvas id="oChart" height="120" aria-label="Daily visitors and plan clicks"></canvas></div>
     <div class="opanel"><h3>What visitors look at</h3>${trs(s.industries, [['Industry', x => esc(x.industry)], ['Views', x => x.n]], 'No industry views yet.')}${trs(s.plans, [['Plan', x => esc(x.plan)], ['Clicks', x => x.n]], 'No plan clicks yet.')}</div>
+  </div>
+  <div class="opanels">
+    <div class="opanel"><h3>Where visitors came from, 30 days</h3>${trs(sv?.sources || [], [['Source', x => esc(x.source)], ['Visitors', x => x.n]], 'Sources show up here as new visits come in.')}</div>
+    <div class="opanel"><h3>Latest visits</h3>${trs(sv?.recent || [], [['When', x => dt(x.created_at)], ['Source', x => esc(x.source)]], 'No visits yet.')}</div>
   </div>
   <div class="opanel" style="margin-bottom:1rem"><h3>Leads and checkouts</h3>${trs(l.recent, [['When', x => dt(x.created_at)], ['Name', x => esc(x.name)], ['Company', x => esc(x.company)], ['Contact', x => esc(x.email) + '<br>' + esc(x.phone)], ['Industry', x => esc(x.industry)], ['Size', x => esc(x.team_size)], ['Note', x => esc(x.message)], ['Status', x => esc(x.status)]], 'No leads yet. They show up here the moment someone asks a question or starts checkout.')}</div>
   <div class="opanel" style="margin-bottom:1rem"><h3>Prospects</h3>${(pv?.by_status||[]).length ? '<p style="font-size:var(--text-sm);margin-bottom:.5rem">' + pv.by_status.map(x => stg(x.status) + ': ' + x.n).join(' &middot; ') + '</p>' : ''}${trs(pv?.list || [], [['Company', x => esc(x.company)], ['Contact', x => esc(x.contact_name) + '<br>' + esc(x.title || '')], ['Phone', x => x.phone ? `<a href="sms:${esc(x.phone)}">${esc(x.phone)}</a>` : ''], ['Industry', x => esc(x.industry)], ['Where', x => esc([x.city, x.state].filter(Boolean).join(', '))], ['Stage', x => stg(x.status)], ['Touches', x => x.touches], ['Last touch', x => x.last_touch_at ? dt(x.last_touch_at) : ''], ['Next step', x => x.next_action_at ? dt(x.next_action_at) : '']], 'No prospects yet. The lead team adds them here as it finds and contacts them.')}</div>
